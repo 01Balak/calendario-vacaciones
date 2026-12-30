@@ -1,4 +1,4 @@
-// Calendar API v2: compatible with the original 2026 frontend, year-scoped and atomic.
+// Calendar API v2: preserves legacy 2026 reads; safe, year-scoped atomic writes.
 const MIN_YEAR = 2026, MAX_YEAR = 2100;
 const headers = {
   'Access-Control-Allow-Origin': '*', // preserve the existing deployment's access policy
@@ -63,17 +63,10 @@ export default {
         if(!data || typeof data!=='object' || Array.isArray(data))throw new HttpError(400,'Datos inválidos');
         return json(await mutateDates(env.DB,data));
       }
-      // Legacy app may still be open in a cached tab; never let /save write another year.
-      // Keep old behavior only for 2026; new clients use /changes and only touch one person.
+      // Legacy tabs send complete, potentially stale snapshots of both people.
+      // Refuse rather than guess which selections changed. Reload into the v2 frontend.
       if(request.method==='POST' && url.pathname==='/save'){
-        let data;try{data=await request.json();}catch{throw new HttpError(400,'JSON inválido');}
-        if(!data || typeof data!=='object'||yearOf(data.year,2026)!==2026)throw new HttpError(400,'Usa /changes para otros años');
-        const agus=dateList(data.agus,2026,'Agus'),neal=dateList(data.neal,2026,'Neal');
-        const old=await readCalendar(env.DB,2026);const official=new Set(old.companyDays);
-        // Preserve already stored selections on protected days, without creating any new ones.
-        const keep=(incoming,previous)=>[...new Set([...incoming.filter(d=>!official.has(d)),...previous.filter(d=>official.has(d))])].sort();
-        await env.DB.prepare('UPDATE calendars SET agus_days=?, neal_days=?, updated_at=? WHERE year=?').bind(JSON.stringify(keep(agus,old.agus)),JSON.stringify(keep(neal,old.neal)),new Date().toISOString(),2026).run();
-        return json({ok:true});
+        return json({error:'Versión antigua. Recarga la página para guardar cambios sin sobrescribir otras selecciones.'},409);
       }
       return json({error:'Ruta no encontrada'},404);
     } catch(e){if(e instanceof HttpError)return json({error:e.message},e.status);console.error('Calendar API error',e?.message);return json({error:'Error interno del servidor'},500);}
